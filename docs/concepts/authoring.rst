@@ -167,7 +167,25 @@ the input it echoes: an MSv2 output with no matching input is read as a new
 dataset to ``create``, which an existing MS refuses -- so ``cubical`` returns
 its MS as ``data_ms``, not ``ms``. A strict MS cannot be handed to a
 path-only cab in the same recipe, so only some cabs are strict --
-``tests/test_dataset_contracts.py`` lists them.
+``tests/test_dataset_contracts.py`` lists them. Convert a cab only when its
+pipeline partners can be strict too, and record its exact contract there.
+
+When writing a contract:
+
+* Give a templated column's input the tool's own default; an unset value
+  widens the access to the whole dataset. Leave out columns read only through
+  an *optional* input: shinobi records reads but does not verify or schedule
+  on them.
+* A column under ``create`` must exist after every run. Where the tool only
+  sometimes adds one (wsclean's MODEL_DATA, IMAGING_WEIGHT), leave
+  ``columns`` unset and set ``allow_schema_change``.
+* A ``List[MSv2]`` writer declares an explicit ``write`` and is not
+  ``mutable``. Shinobi reads ``mutable`` or a same-name output as a write and
+  refuses a read contract that contradicts it; an unrelated sidecar output
+  does not make a reader a writer.
+* Declare every table the tool changes: a standard subtable as its own access
+  (aoflagger's HISTORY row), an opaque keyword-linked one through
+  ``allow_subtable_change`` on the MAIN access (aoflagger's ``QUALITY_*``).
 
 ``msutils-flags-backup`` declares ``flagversions`` as a
 ``ProductFamily[DirectoryBundle]`` rooted at ``{ms}.flagversions`` beside
