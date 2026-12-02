@@ -75,6 +75,35 @@ def test_standalone_formatter_rejects_code_flavours():
         build_argv(cab, {})
 
 
+def test_flavour_refusal_needs_no_inputs():
+    from dosho.validation import (
+        UnsupportedFlavourError as Exported,
+        is_executable_flavour,
+        require_executable_flavour,
+    )
+
+    assert Exported is UnsupportedFlavourError
+    binary = compile_cab(
+        parse_document(
+            "tool", {"command": "tool", "inputs": {"n": {"dtype": "int", "required": True}}}
+        )
+    )
+    assert is_executable_flavour(binary)
+    require_executable_flavour(binary)
+
+    code = compile_cab(
+        parse_document("tool", {"command": "raise SystemExit()", "flavour": "python-code"})
+    )
+    assert not is_executable_flavour(code)
+    with pytest.raises(UnsupportedFlavourError) as checked:
+        require_executable_flavour(code)
+    with pytest.raises(UnsupportedFlavourError) as formatted:
+        build_argv(code, {})
+    # One rule, one message: build_argv refuses through the same helper.
+    assert str(checked.value) == str(formatted.value)
+    assert "'python-code'" in str(checked.value)
+
+
 def test_generic_length_constraints_and_defaults():
     import pytest
     from pydantic import ValidationError

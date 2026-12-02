@@ -88,6 +88,12 @@ See :doc:`../concepts/validation` for the boundary and a complete example.
 
 .. autofunction:: dosho.validation.build_argv
 
+.. autofunction:: dosho.validation.require_executable_flavour
+
+.. autofunction:: dosho.validation.is_executable_flavour
+
+.. autoexception:: dosho.validation.UnsupportedFlavourError
+
 .. autoclass:: dosho.validation.CabSpec
    :members:
 
