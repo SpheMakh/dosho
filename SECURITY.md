@@ -33,7 +33,8 @@ are:
 - **Cab definitions are treated as untrusted data.** Loading them parses static
   declarations without evaluating or executing their contents.
 - Only the `binary` cab flavour is executed; other flavours are rejected by
-  `build_argv()` with `UnsupportedFlavourError` *before* any argv is built.
+  `require_executable_flavour()` with `UnsupportedFlavourError`, which
+  `build_argv()` calls *before* any argv is built.
 - Backends invoke commands with **list-form** `subprocess.run` — never
   `shell=True`, never string interpolation into a shell.
 - Compiled offload scripts embed exec-form argv only (via `shlex.join`) with

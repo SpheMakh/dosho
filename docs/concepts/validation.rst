@@ -13,7 +13,8 @@ Python 3.11 and 3.12. Base catalogue access needs neither Pydantic nor Shinobi.
 
 The public ``dosho.validation`` API exposes ``CabSpec``, ``CompiledCab``,
 ``build_document``, ``describe_cab``, ``parse_document``, ``compile_cab``,
-``build_argv``, ``build_model``,
+``build_argv``, ``require_executable_flavour``, ``is_executable_flavour``,
+``UnsupportedFlavourError``, ``build_model``,
 ``dtype_to_type``, ``TypeBinding``, ``ParamMeta``, ``Policies``, ``ParamPattern``
 and ``ParamSegment``. It can be used independently:
 
@@ -107,6 +108,13 @@ dtype bindings for strict datasets and product families.
 ``dosho.validation.build_argv`` accepts validated parameter values and formats
 argv. ``shinobi.policies.build_argv`` additionally normalizes framework inputs
 and outputs. A standalone ``CompiledCab`` is not a runnable ``shinobi.Cab``.
+
+``build_argv`` refuses any cab whose flavour is not ``binary`` with
+``UnsupportedFlavourError`` before building argv. That refusal is
+``require_executable_flavour``, which needs only the cab, so a caller can
+refuse a non-executable cab before clearing outputs, creating a sandbox or
+resolving inputs. ``is_executable_flavour`` is the non-raising predicate for
+callers that report the reason in their own words.
 
 Provider documents carry the ``dosho-cab-v1`` dialect tag.
 ``Recipe.add_step`` and ``Recipe.add_loop`` adapt definitions at the recipe
