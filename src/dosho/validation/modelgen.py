@@ -11,8 +11,11 @@ compatibility spellings `MeasurementSetV2`/`CasaTable`, preserving their
 versioned annotation metadata), `list:<inner>` (cult-cargo/classic colon
 syntax) and `List[<inner>]` (newer bracket syntax seen in both newer
 cult-cargo cabs and caracal2's scabha-dialect config schemas) for lists,
-and `Tuple[<a>, <b>, ...]`/`Union[<a>, <b>, ...]` (both bracket syntax,
-nestable inside each other and inside `List[...]`) for tuples and unions.
+`Tuple[<a>, <b>, ...]`/`Union[<a>, <b>, ...]` (both bracket syntax,
+nestable inside each other and inside `List[...]`) for tuples and unions,
+and `Optional[<x>]` for `<x> | None`. A `None`/`NoneType`/`null` member of
+a `Union[...]` (or the argument of `Optional[...]`) is the null type; a bare
+top-level `None` dtype still falls back to `str`.
 """
 
 from __future__ import annotations
@@ -40,7 +43,7 @@ class TypeBinding:
 
 
 class DtypeError(ValueError):
-    """A reserved or protected dtype cannot be compiled."""
+    """A reserved, protected or malformed dtype cannot be compiled."""
 
 
 class _UnboundFrameworkDtype(ValueError):
@@ -148,6 +151,12 @@ def is_file_dtype(dtype: str) -> bool:
 _BRACKET_LIST_RE = re.compile(r"^list\[(?P<inner>.+)\]$", re.IGNORECASE)
 _TUPLE_RE = re.compile(r"^tuple\[(?P<inner>.+)\]$", re.IGNORECASE)
 _UNION_RE = re.compile(r"^union\[(?P<inner>.+)\]$", re.IGNORECASE)
+_OPTIONAL_RE = re.compile(r"^optional\[(?P<inner>.*)\]$", re.IGNORECASE)
+
+# Null spellings, recognised only as a `Union[...]` member or the argument of
+# `Optional[...]`. A bare top-level `None` dtype keeps the `str` fallback:
+# YAML `dtype: ~` is stringified to "None" by the loaders.
+_NULL_DTYPES = frozenset({"none", "nonetype", "null"})
 
 
 def _split_top_level(spec: str) -> list[str]:
@@ -173,6 +182,15 @@ def _split_top_level(spec: str) -> list[str]:
     return parts
 
 
+def _union_arm(spec: str, type_bindings: Mapping[str, TypeBinding] | None) -> Any:
+    """Map one `Union[...]` member or `Optional[...]` argument, where a null
+    spelling means `NoneType`.
+    """
+    if spec.strip().lower() in _NULL_DTYPES:
+        return type(None)
+    return dtype_to_type(spec, type_bindings=type_bindings)
+
+
 def dtype_to_type(dtype: str, *, type_bindings: Mapping[str, TypeBinding] | None = None) -> Any:
     """Map a cab dtype string to a Python type. File-like dtypes become
     `pathlib.Path`, except the `MSv2`/`CasaTab` concise and compatibility
@@ -180,8 +198,13 @@ def dtype_to_type(dtype: str, *, type_bindings: Mapping[str, TypeBinding] | None
     Reserved `MSv4` raises a dataset declaration error at any depth.
     `list:<inner>` or `List[<inner>]` becomes
     `list[<inner>]`; `Tuple[<a>, <b>, ...]` becomes `tuple[<a>, <b>, ...]`;
-    `Union[<a>, <b>, ...]` becomes `<a> | <b> | ...`; anything unrecognised
-    falls back to `str`.
+    `Union[<a>, <b>, ...]` becomes `<a> | <b> | ...`, where a `None`/
+    `NoneType`/`null` member is `NoneType`; `Optional[<x>]` becomes
+    `<x> | None` and raises `DtypeError` for an empty or multi-dtype
+    argument (like the other bracket forms, it does not check bracket
+    balance).
+    Anything else unrecognised, including a bare top-level `None`, falls back
+    to `str`.
     """
     type_bindings = type_bindings or {}
     dtype = str(dtype).strip()
@@ -212,17 +235,43 @@ def dtype_to_type(dtype: str, *, type_bindings: Mapping[str, TypeBinding] | None
             for p in _split_top_level(m.group("inner"))
         )
         return tuple[items] if items else tuple
+    if m := _OPTIONAL_RE.match(dtype):
+        inner = m.group("inner").strip()
+        parts = _split_top_level(inner)
+        if len(parts) != 1 or not parts[0] or inner.endswith(","):
+            raise DtypeError(f"Optional[...] takes exactly one dtype, got {dtype!r}")
+        return _union_arm(parts[0], type_bindings) | None
     if m := _UNION_RE.match(dtype):
-        items = [
-            dtype_to_type(p, type_bindings=type_bindings)
-            for p in _split_top_level(m.group("inner"))
-        ]
+        items = [_union_arm(p, type_bindings) for p in _split_top_level(m.group("inner"))]
         if items:
             return functools.reduce(operator.or_, items)
         return str
     if lower in _FILE_TYPES:
         return _FILE_TYPES[lower]
     return _SCALAR_TYPES.get(lower, str)
+
+
+def admits_null_item(annotation: Any) -> bool:
+    """Whether a list or tuple in `annotation` can hold a null item, at any
+    depth. A nullable value itself (`list[int] | None`) does not count; a
+    nullable item (`list[int | None]`) does.
+    """
+
+    def walk(node: Any, inside: bool) -> bool:
+        while get_origin(node) is Annotated:
+            node = get_args(node)[0]
+        if node is type(None):
+            return inside
+        origin = get_origin(node)
+        if origin is Literal:
+            return inside and None in get_args(node)
+        if origin in (list, tuple):
+            return any(walk(arg, True) for arg in get_args(node) if arg is not Ellipsis)
+        if origin in (Union, types.UnionType):
+            return any(walk(arg, inside) for arg in get_args(node))
+        return False
+
+    return walk(annotation, False)
 
 
 def validate_choices(choices: Any, *, error: type[Exception]) -> list[Any] | None:
@@ -266,7 +315,12 @@ def narrow_choices(
         raise DtypeError(
             "strict dataset choices are unsupported; choices would erase dataset metadata"
         )
-    return Literal[tuple(choices)]
+    narrowed = Literal[tuple(choices)]
+    if py_type is type(None) or (
+        get_origin(py_type) in (Union, types.UnionType) and type(None) in get_args(py_type)
+    ):
+        return narrowed | None
+    return narrowed
 
 
 def constrain_string(py_type: Any, pattern: Any, *, dtype: str, error: type[Exception]) -> Any:
@@ -313,7 +367,7 @@ def validate_nullable(spec: dict[str, Any], *, error: type[Exception]) -> bool |
         if optional or (
             null_union
             and any(
-                item.strip().lower() in {"none", "nonetype", "null"}
+                item.strip().lower() in _NULL_DTYPES
                 for item in _split_top_level(null_union.group("inner"))
             )
         ):

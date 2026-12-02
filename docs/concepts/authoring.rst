@@ -111,6 +111,20 @@ field names, so ``data-ms`` is set as ``data_ms=`` in Python while argv
 still carries ``--data-ms``. Where the tool's real flag differs from the
 parameter name outright, ``nom_de_guerre`` says so.
 
+``Optional[X]``, or a ``None`` member in ``Union[...]``, accepts null at
+whatever depth it appears: ``List[Optional[List[float]]]`` is a list whose
+items may be null. Nullability is separate from ``required`` and
+``default``, so ``required: true`` with ``Optional[int]`` must be supplied
+but may be null. ``nullable: false`` conflicts with a top-level nullable
+dtype, and ``string_pattern`` needs a plain ``str`` dtype. ``None`` means
+null only inside ``Optional[...]`` or as a ``Union`` member; anywhere else,
+such as a bare ``None`` dtype or ``List[None]``, it still means ``str``.
+
+A null list item has no argv spelling, so a binary cab refuses to load if
+an input it passes to the command line can hold one. Make the items
+non-nullable, or set ``pass_to_command: false`` on an input the tool never
+sees. Recipe input models and non-binary flavours are not affected.
+
 ``image:`` names a key in ``dosho/images.yaml`` rather than a reference,
 which is what lets a deployment repoint it (see `Container images`_
 below) without editing the document.
@@ -250,6 +264,12 @@ importing/executing the tool's own schema function.
 
 See ``dosho/documents/cubical.yaml`` and ``quartical.yaml`` for the real
 tables.
+
+Shinobi mounts and protects a pattern attr as a path only when its dtype is
+a bare path type such as ``File`` or ``Directory``. A wrapped one, like
+``Optional[File]`` or ``List[File]``, is passed through but not mounted.
+Keep a path attr's dtype bare: a null value for a pattern-matched name is
+already left off the command line.
 
 Dynamic output paths
 ----------------------

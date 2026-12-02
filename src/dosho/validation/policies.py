@@ -64,6 +64,24 @@ def _scalar_token(value: Any, policies) -> str:
     return str(value)
 
 
+def _refuse_null_items(name: str, value: Any) -> None:
+    """Refuse a list or tuple holding a null at any depth.
+
+    A null value is omitted from argv, but a null *item* has no argv
+    spelling: `str(None)` would hand the tool the literal text "None".
+    `Optional[...]` items validate (`List[Optional[float]]`), so the
+    formatter, not the schema, is where they must stop.
+    """
+    if isinstance(value, (list, tuple)):
+        for item in value:
+            if item is None:
+                raise ValueError(
+                    f"parameter {name!r} holds a null list item, which has no "
+                    f"command-line spelling: {value!r}"
+                )
+            _refuse_null_items(name, item)
+
+
 def _format_value(value: Any, policies) -> str:
     if isinstance(value, (list, tuple)):
         if policies.repeat == "[]":
@@ -109,7 +127,7 @@ def build_argv(cab, resolved: dict[str, Any]) -> list[str]:
 
     Rejects any non-"binary" flavour before building argv -- so a
     non-executable `command` can never reach subprocess as argv[0] (see
-    SECURITY.md).
+    SECURITY.md). Raises `ValueError` for a list value holding a null item.
     """
     require_executable_flavour(cab)
 
@@ -135,6 +153,7 @@ def build_argv(cab, resolved: dict[str, Any]) -> list[str]:
             continue
         if value is None:
             continue
+        _refuse_null_items(name, value)
         repeat_as_tokens = (
             meta is not None and meta.repeat_as_tokens and isinstance(value, (list, tuple))
         )
@@ -163,6 +182,7 @@ def build_argv(cab, resolved: dict[str, Any]) -> list[str]:
             continue
         if not meta.pass_to_command:
             continue
+        _refuse_null_items(name, value)
         arg = meta.nom_de_guerre or name
         _emit_arg(flags, policies, policies.arg_name(arg), value)
 

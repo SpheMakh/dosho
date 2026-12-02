@@ -31,7 +31,16 @@ from shinobi.datasets import DatasetKind, dataset_declarations
 from shinobi.loaders import yaml_cab
 from shinobi.loaders.yaml_cab import CabLoadError
 from shinobi.ownership import contained_access_issues
-from shinobi.steps.schema import Cab, InputRef, Mutability, OutputRef, StepRef, mutated_path_fields
+from shinobi.steps.schema import (
+    Cab,
+    InputRef,
+    Mutability,
+    OutputRef,
+    StepRef,
+    mutated_path_fields,
+    path_fields,
+    readonly_path_fields,
+)
 
 from dosho import registry
 
@@ -552,3 +561,26 @@ def test_neutral_path_access_contract(name):
         assert "vis" not in mutated_path_fields(scope)
         assert scope.mutability_of("vis") is not Mutability.MUTABLE
         assert scope.inputs_model.model_fields["history"].json_schema_extra["writable"] is False
+
+
+def test_optional_paths_stay_path_fields():
+    cab = _load(
+        "optional-paths",
+        """
+optional-paths:
+  command: tool
+  inputs:
+    a: {dtype: 'Optional[File]', writable: false}
+    b: {dtype: 'List[Optional[File]]', pass_to_command: false}
+""",
+    )
+    assert {"a", "b"} <= path_fields(cab.inputs_model)
+    assert "a" in readonly_path_fields(cab.inputs_model, cab.field_meta)
+
+
+def test_optional_msv4_is_still_reserved():
+    with pytest.raises(CabLoadError, match="MSv4"):
+        _load(
+            "reserved",
+            "reserved:\n  command: tool\n  inputs:\n    ms: {dtype: 'Optional[MSv4]'}\n",
+        )

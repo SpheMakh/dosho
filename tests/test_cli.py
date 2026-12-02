@@ -887,6 +887,43 @@ def test_cabs_validate_rejects_bad_definitions(tmp_path, fragment, expected):
     assert "Static definition checks passed" not in result.output
 
 
+def test_cabs_validate_optional_framework_dtype_is_deferred(tmp_path):
+    text = "sample:\n  command: tool\n  inputs:\n    ms: {dtype: 'Optional[MSv2]'}\n"
+    result = _check_cabs(tmp_path, text)
+    assert result.exit_code == 0, result.output
+    assert "sample.inputs.ms (Optional[MSv2]): requires stimela-ninja to validate" in result.output
+    result = CliRunner().invoke(cli.main, ["validate", str(tmp_path / "cabs.yaml"), "--strict"])
+    assert result.exit_code == 1
+    assert "Strict validation failed" in result.output
+
+
+def test_cabs_validate_rejects_malformed_optional(tmp_path):
+    result = _check_cabs(
+        tmp_path, "sample:\n  command: tool\n  inputs:\n    n: {dtype: 'Optional[int, str]'}\n"
+    )
+    assert result.exit_code == 1, result.output
+    assert "Optional" in result.output
+    assert "Static definition checks passed" not in result.output
+
+
+def test_cabs_validate_refuses_null_items_on_the_command_line(tmp_path):
+    result = _check_cabs(
+        tmp_path,
+        "sample:\n  command: tool\n  inputs:\n"
+        "    n: {dtype: 'List[Optional[int]]', required: true}\n",
+    )
+    assert result.exit_code == 1, result.output
+    assert "passed to the command line" in result.output
+    # A separate file: the loader caches a document by path.
+    (tmp_path / "kept-off").mkdir()
+    kept_off = _check_cabs(
+        tmp_path / "kept-off",
+        "sample:\n  command: tool\n  inputs:\n"
+        "    n: {dtype: 'List[Optional[int]]', required: true, pass_to_command: false}\n",
+    )
+    assert kept_off.exit_code == 0, kept_off.output
+
+
 def test_cabs_validate_checks_native_field_alongside_deferred_framework(tmp_path):
     result = _check_cabs(
         tmp_path,
@@ -1268,7 +1305,7 @@ patterned:
 
 @pytest.mark.parametrize("presence", ["required: true", "default: 1"])
 @pytest.mark.parametrize("bound", ["min_length: 2", "max_length: 2"])
-@pytest.mark.parametrize("dtype", ["int", "float", "File", "Union[str, int]"])
+@pytest.mark.parametrize("dtype", ["int", "float", "File", "Union[str, int]", "Optional[int]"])
 def test_validate_rejects_length_constraints_on_native_scalar(tmp_path, presence, bound, dtype):
     result = _check_cabs(
         tmp_path,
@@ -1286,6 +1323,7 @@ def test_validate_rejects_length_constraints_on_native_scalar(tmp_path, presence
         ("List[int]", "required: true"),
         ("Tuple[int, int]", "required: true"),
         ("str", "choices: [abc, def], nullable: true"),
+        ("Optional[List[int]]", "required: true"),
     ],
 )
 def test_validate_accepts_length_constraints_on_sized_native_types(tmp_path, dtype, extra):
