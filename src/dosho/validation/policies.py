@@ -20,6 +20,34 @@ from .exceptions import UnsupportedFlavourError
 EXECUTABLE_FLAVOURS = {"binary"}
 
 
+def is_executable_flavour(cab) -> bool:
+    """Whether `cab`'s flavour names a real executable `command`.
+
+    For callers that report the refusal in their own words instead of
+    raising -- `require_executable_flavour` is the raising form.
+    """
+    return cab.flavour in EXECUTABLE_FLAVOURS
+
+
+def require_executable_flavour(cab) -> None:
+    """Refuse a cab whose `command` is not an executable name.
+
+    Needs only the cab, not resolved inputs, so a caller can refuse a
+    non-"binary" cab before doing any work for it. `build_argv` calls this
+    first, so the rule and its message live in one place.
+
+    Raises:
+        UnsupportedFlavourError: `cab.flavour` is not in
+            `EXECUTABLE_FLAVOURS`.
+    """
+    if not is_executable_flavour(cab):
+        raise UnsupportedFlavourError(
+            f"cab '{cab.name}' has flavour '{cab.flavour}', which Dosho doesn't "
+            f"execute (only {sorted(EXECUTABLE_FLAVOURS)} today) -- its `command` "
+            f"is not an executable name and must not be run as one"
+        )
+
+
 def _scalar_token(value: Any, policies) -> str:
     """One scalar's argv spelling: a bool is the cab's `true_token`/
     `false_token`, anything else is `str()`.
@@ -83,12 +111,7 @@ def build_argv(cab, resolved: dict[str, Any]) -> list[str]:
     non-executable `command` can never reach subprocess as argv[0] (see
     SECURITY.md).
     """
-    if cab.flavour not in EXECUTABLE_FLAVOURS:
-        raise UnsupportedFlavourError(
-            f"cab '{cab.name}' has flavour '{cab.flavour}', which Dosho doesn't "
-            f"execute (only {sorted(EXECUTABLE_FLAVOURS)} today) -- its `command` "
-            f"is not an executable name and must not be run as one"
-        )
+    require_executable_flavour(cab)
 
     # A subcommand-style command (e.g. "simms telsim") is more than one
     # argv token -- split it so subprocess execs the real binary, not a

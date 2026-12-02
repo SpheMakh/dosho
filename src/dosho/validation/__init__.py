@@ -2,8 +2,9 @@
 
 from .compiled import CabSpec, CompiledCab
 from .compiler import build_document, compile_cab, describe_cab, parse_document
+from .exceptions import UnsupportedFlavourError
 from .modelgen import TypeBinding, build_model, dtype_to_type, sanitize, sanitize_unique
-from .policies import build_argv
+from .policies import build_argv, is_executable_flavour, require_executable_flavour
 from .schema import ParamMeta, ParamPattern, ParamSegment, Policies
 
 __all__ = [
@@ -16,13 +17,16 @@ __all__ = [
     "ParamSegment",
     "Policies",
     "TypeBinding",
+    "UnsupportedFlavourError",
     "build_argv",
     "build_document",
     "build_model",
     "compile_cab",
     "describe_cab",
     "dtype_to_type",
+    "is_executable_flavour",
     "parse_document",
+    "require_executable_flavour",
     "sanitize",
     "sanitize_unique",
 ]
