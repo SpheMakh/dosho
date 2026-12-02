@@ -324,6 +324,35 @@ def test_null_items_allowed_off_the_command_line(spec, document):
     assert "x" in cab.inputs_model.model_fields
 
 
+def test_output_side_pass_to_command_exempts_a_dual_declared_input():
+    from dosho.validation.compiler import _check_static
+
+    # build_argv reads the merged input/output metadata, so the load-time
+    # check must too: the output side keeps this name off the command line.
+    spec = parse_document(
+        "t",
+        {
+            "command": "t",
+            "inputs": {"x": {"dtype": "List[Optional[int]]"}},
+            "outputs": {"x": {"dtype": "List[Optional[int]]", "pass_to_command": False}},
+        },
+    )
+    assert _check_static(spec) == []
+    cab = compile_cab(spec)
+    assert cab.field_meta["x"].pass_to_command is False
+    assert build_argv(cab, cab.inputs_model(x=[1, None]).model_dump()) == ["t"]
+
+
+def test_static_check_refuses_null_items_on_the_command_line():
+    from dosho.validation.compiler import _check_static
+
+    spec = parse_document(
+        "t", {"command": "t", "inputs": {"x": {"dtype": "List[Optional[int]]", "required": True}}}
+    )
+    with pytest.raises(CabLoadError, match="'x' is passed to the command line"):
+        _check_static(spec)
+
+
 def test_argv_refuses_null_items_that_bypass_the_schema():
     cab = _null_item_cab({"dtype": "List[int]"})
     # Pattern values have no compiled type, and a resolved dict need not be
@@ -384,6 +413,14 @@ def test_optional_choices_keep_null():
     assert model(x="a").x == "a"
     with pytest.raises(ValidationError):
         model(x="c")
+
+
+@pytest.mark.parametrize("dtype", ["Optional[None]", "Union[None]"])
+def test_null_only_dtype_keeps_null_under_choices(dtype):
+    model = _single_input({"dtype": dtype, "required": True, "choices": [1]})
+    assert model.model_fields["x"].annotation == Literal[1] | None
+    assert model(x=None).x is None
+    assert model(x=1).x == 1
 
 
 def test_optional_string_pattern_and_lengths():

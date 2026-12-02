@@ -357,7 +357,18 @@ def _build_cab(
     outputs_model = _parameter_model(
         f"{name}_Outputs", out_fields, out_meta, type_bindings=type_bindings
     )
-    _refuse_argv_null_items(name, header, inputs_model, field_meta)
+    # Output metas merged over input ones, the same way
+    # `dosho._builder.define_cab` composes them, so a cab built from a
+    # document and the same cab built in Python agree. Without the output
+    # half an `implicit` output template is silently dropped: nothing
+    # resolves the output's value, and `declared_output_dirs` finds no
+    # write directory to mount, which is how a tool's products end up
+    # inside the container. `merge_field_meta` merges a dual-declared
+    # name attribute-wise instead of replacing the whole `ParamMeta`:
+    # the sharp edge that used to be inherited here dropped the input
+    # side's `write_path` for exactly the fields that carry it.
+    merged_meta = merge_field_meta(field_meta, out_meta)
+    _refuse_argv_null_items(name, header, inputs_model, merged_meta)
     return CompiledCab(
         **header.model_dump(),
         # `allow_extra` when the cab has input patterns, matching
@@ -372,17 +383,7 @@ def _build_cab(
             for key in ("dataset_accesses", "fits_accesses", "derived_reads")
             if key in spec
         },
-        # Output metas merged over input ones, the same way
-        # `dosho._builder.define_cab` composes them, so a cab built from a
-        # document and the same cab built in Python agree. Without the output
-        # half an `implicit` output template is silently dropped: nothing
-        # resolves the output's value, and `declared_output_dirs` finds no
-        # write directory to mount, which is how a tool's products end up
-        # inside the container. `merge_field_meta` merges a dual-declared
-        # name attribute-wise instead of replacing the whole `ParamMeta`:
-        # the sharp edge that used to be inherited here dropped the input
-        # side's `write_path` for exactly the fields that carry it.
-        field_meta=merge_field_meta(field_meta, out_meta),
+        field_meta=merged_meta,
         input_mutability=input_mutability,
         input_patterns=input_patterns,
         output_patterns=_param_patterns(
@@ -399,6 +400,10 @@ def _refuse_argv_null_items(name, header, inputs_model, field_meta) -> None:
     loads, not at run time after the framework has prepared the step.
     Inputs kept off the command line, and non-binary flavours that are
     never formatted as argv, may still declare nullable items.
+
+    `field_meta` must be the merged input/output metadata `build_argv`
+    reads, so an output-side `pass_to_command: false` on a dual-declared
+    name exempts it here too.
     """
     if not is_executable_flavour(header):
         return
@@ -517,6 +522,7 @@ def _check_static(spec: CabSpec) -> list[tuple[str, str]]:
     if not isinstance(document.get("command"), str) or not document["command"].strip():
         raise CabLoadError("command must be a nonempty string")
     deferred = []
+    checked = {}
     for direction in ("inputs", "outputs"):
         names = {}
         raw = document.get(direction)
@@ -547,6 +553,7 @@ def _check_static(spec: CabSpec) -> list[tuple[str, str]]:
             native,
             {key: value for key, value in metas.items() if key in native},
         )
+        checked[direction] = (model, metas)
         for name, field in model.model_fields.items():
             meta = metas.get(name, ParamMeta())
             if (
@@ -576,6 +583,12 @@ def _check_static(spec: CabSpec) -> list[tuple[str, str]]:
                     deferred.append((path, meta.dtype))
             if meta.framework_family is not None:
                 deferred.append((f"{path}.family", "framework family declaration"))
+    # The same command-line check `_build_cab` applies, so `dosho validate`
+    # refuses what compilation would. The flavour is binary by this point.
+    inputs_model, input_metas = checked["inputs"]
+    _refuse_argv_null_items(
+        spec.name, header, inputs_model, merge_field_meta(input_metas, checked["outputs"][1])
+    )
     for key in ("dataset_accesses", "fits_accesses", "derived_reads"):
         if key in document:
             deferred.append((key, "framework access declaration"))

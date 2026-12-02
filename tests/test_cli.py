@@ -906,6 +906,24 @@ def test_cabs_validate_rejects_malformed_optional(tmp_path):
     assert "Static definition checks passed" not in result.output
 
 
+def test_cabs_validate_refuses_null_items_on_the_command_line(tmp_path):
+    result = _check_cabs(
+        tmp_path,
+        "sample:\n  command: tool\n  inputs:\n"
+        "    n: {dtype: 'List[Optional[int]]', required: true}\n",
+    )
+    assert result.exit_code == 1, result.output
+    assert "passed to the command line" in result.output
+    # A separate file: the loader caches a document by path.
+    (tmp_path / "kept-off").mkdir()
+    kept_off = _check_cabs(
+        tmp_path / "kept-off",
+        "sample:\n  command: tool\n  inputs:\n"
+        "    n: {dtype: 'List[Optional[int]]', required: true, pass_to_command: false}\n",
+    )
+    assert kept_off.exit_code == 0, kept_off.output
+
+
 def test_cabs_validate_checks_native_field_alongside_deferred_framework(tmp_path):
     result = _check_cabs(
         tmp_path,

@@ -316,7 +316,9 @@ def narrow_choices(
             "strict dataset choices are unsupported; choices would erase dataset metadata"
         )
     narrowed = Literal[tuple(choices)]
-    if get_origin(py_type) in (Union, types.UnionType) and type(None) in get_args(py_type):
+    if py_type is type(None) or (
+        get_origin(py_type) in (Union, types.UnionType) and type(None) in get_args(py_type)
+    ):
         return narrowed | None
     return narrowed
 
