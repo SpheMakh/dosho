@@ -27,6 +27,7 @@ from .modelgen import (
     ResolutionCycleGuard,
     TypeBinding,
     _UnboundFrameworkDtype,
+    admits_null_item,
     build_model,
     contain_include,
     deep_merge,
@@ -41,6 +42,7 @@ from .modelgen import (
     validate_choices,
     validate_nullable,
 )
+from .policies import is_executable_flavour
 from .schema import Policies
 
 
@@ -355,6 +357,7 @@ def _build_cab(
     outputs_model = _parameter_model(
         f"{name}_Outputs", out_fields, out_meta, type_bindings=type_bindings
     )
+    _refuse_argv_null_items(name, header, inputs_model, field_meta)
     return CompiledCab(
         **header.model_dump(),
         # `allow_extra` when the cab has input patterns, matching
@@ -386,6 +389,29 @@ def _build_cab(
             spec.get("output_patterns"), cab=name, key="output_patterns"
         ),
     )
+
+
+def _refuse_argv_null_items(name, header, inputs_model, field_meta) -> None:
+    """Refuse a command-line input whose list items may be null.
+
+    A null item has no argv spelling, so `build_argv` refuses one. Refusing
+    the declaration here means a bad default or value fails when the cab
+    loads, not at run time after the framework has prepared the step.
+    Inputs kept off the command line, and non-binary flavours that are
+    never formatted as argv, may still declare nullable items.
+    """
+    if not is_executable_flavour(header):
+        return
+    for field, info in inputs_model.model_fields.items():
+        meta = field_meta.get(field)
+        if meta is not None and not meta.pass_to_command:
+            continue
+        if admits_null_item(info.annotation):
+            raise CabLoadError(
+                f"cab '{name}': input {field!r} is passed to the command line but its "
+                "list items may be null, which have no argv spelling; make the items "
+                "non-nullable or set pass_to_command: false"
+            )
 
 
 def _parameter_model(name, fields, metas, **options):

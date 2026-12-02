@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
+from typing import Literal
 
 import pytest
 from pydantic import ValidationError
@@ -11,12 +13,15 @@ from pydantic import ValidationError
 from dosho.validation import (
     ParamMeta,
     Policies,
+    TypeBinding,
     build_argv,
     build_model,
     compile_cab,
+    dtype_to_type,
     parse_document,
 )
-from dosho.validation.exceptions import UnsupportedFlavourError
+from dosho.validation.exceptions import CabLoadError, UnsupportedFlavourError
+from dosho.validation.modelgen import DtypeError, _UnboundFrameworkDtype
 
 
 def test_validation_imports_and_formats_without_shinobi():
@@ -208,3 +213,185 @@ def test_simms_list_defaults_validate_and_preserve_complete_argv():
         "--scan-lag",
         "0",
     ]
+
+
+@pytest.mark.parametrize(
+    "dtype,expected",
+    [
+        ("Optional[int]", int | None),
+        ("optional[int]", int | None),
+        ("OPTIONAL[ int ]", int | None),
+        ("List[Optional[List[float]]]", list[list[float] | None]),
+        ("Union[None, List[float]]", list[float] | None),
+        ("Union[int, NoneType]", int | None),
+        ("Union[int, null]", int | None),
+        ("Tuple[int, Optional[str]]", tuple[int, str | None]),
+        ("list:Optional[int]", list[int | None]),
+        ("Optional[Optional[int]]", int | None),
+        ("Optional[None]", type(None)),
+        ("Union[None]", type(None)),
+        ("Optional[File]", Path | None),
+        # Null spellings are only union arms; a bare dtype keeps the str fallback.
+        ("None", str),
+        ("null", str),
+        ("List[None]", list[str]),
+    ],
+)
+def test_dtype_to_type_optional_and_null_arms(dtype, expected):
+    assert dtype_to_type(dtype) == expected
+
+
+@pytest.mark.parametrize(
+    "dtype",
+    ["Optional[]", "Optional[ ]", "Optional[int, str]", "Optional[int,]", "Optional[int, ]"],
+)
+def test_malformed_optional_is_refused(dtype):
+    with pytest.raises(DtypeError, match="Optional"):
+        dtype_to_type(dtype)
+    with pytest.raises(CabLoadError, match="Optional"):
+        compile_cab(parse_document("t", {"command": "t", "inputs": {"x": {"dtype": dtype}}}))
+
+
+def test_optional_framework_dtypes_follow_bindings():
+    for dtype in ("Optional[MSv2]", "List[Optional[MSv2]]"):
+        with pytest.raises(_UnboundFrameworkDtype):
+            dtype_to_type(dtype)
+    reserved = {"msv4": TypeBinding(None, error="MSv4 is reserved")}
+    for dtype in ("Optional[MSv4]", "List[Optional[MSv4]]"):
+        with pytest.raises(DtypeError, match="MSv4"):
+            dtype_to_type(dtype, type_bindings=reserved)
+
+    class MSv2:
+        pass
+
+    bindings = {"msv2": TypeBinding(MSv2, protect_choices=True)}
+    assert dtype_to_type("Optional[MSv2]", type_bindings=bindings) == MSv2 | None
+    with pytest.raises(DtypeError, match="choices"):
+        build_model(
+            "Protected",
+            {"ms": ("Optional[MSv2]", True, None)},
+            type_bindings=bindings,
+            choices={"ms": ["a.ms"]},
+        )
+
+
+def _null_item_cab(spec, **document):
+    return compile_cab(
+        parse_document(
+            "t",
+            {
+                "command": "t",
+                "inputs": {"x": spec},
+                "input_patterns": [
+                    {"separator": "-", "segments": [{"regex": ".+?"}, {"attrs": {"vals": {}}}]}
+                ],
+                **document,
+            },
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"dtype": "List[Optional[float]]"},
+        {"dtype": "List[Optional[float]]", "default": [1.0, None]},
+        {"dtype": "List[Optional[List[float]]]"},
+        {"dtype": "List[List[Optional[float]]]"},
+        {"dtype": "Tuple[int, Optional[int]]"},
+        {"dtype": "Optional[List[Union[int, None]]]"},
+        {"dtype": "List[Optional[int]]", "policies": {"repeat": "list"}},
+        {"dtype": "List[Optional[int]]", "policies": {"positional": True}},
+    ],
+)
+def test_binary_cab_refuses_null_items_on_the_command_line(spec):
+    # Refused when the cab loads, not at run time after the step is prepared.
+    with pytest.raises(CabLoadError, match="'x' is passed to the command line"):
+        _null_item_cab(spec)
+
+
+@pytest.mark.parametrize(
+    "spec,document",
+    [
+        ({"dtype": "List[Optional[int]]", "pass_to_command": False}, {}),
+        ({"dtype": "List[Optional[int]]"}, {"flavour": "python-code"}),
+        ({"dtype": "Optional[List[int]]"}, {}),
+        ({"dtype": "Tuple[int, Optional[int]]", "pass_to_command": False}, {}),
+    ],
+)
+def test_null_items_allowed_off_the_command_line(spec, document):
+    cab = _null_item_cab(spec, **document)
+    assert "x" in cab.inputs_model.model_fields
+
+
+def test_argv_refuses_null_items_that_bypass_the_schema():
+    cab = _null_item_cab({"dtype": "List[int]"})
+    # Pattern values have no compiled type, and a resolved dict need not be
+    # validated, so argv formatting still refuses a null item itself.
+    with pytest.raises(ValueError, match="'g-vals' holds a null list item"):
+        build_argv(cab, {"x": None, "g-vals": [1, None]})
+    with pytest.raises(ValueError, match="'x' holds a null list item"):
+        build_argv(cab, {"x": [1, [2, None]]})
+    # A null value (as opposed to a null item) is still simply omitted.
+    assert build_argv(cab, {"x": None, "g-vals": None}) == ["t"]
+    assert build_argv(cab, {"x": [1, 2], "g-vals": [3]}) == ["t", "--x", "1,2", "--g-vals", "3"]
+
+
+def _single_input(spec):
+    return compile_cab(parse_document("t", {"command": "t", "inputs": {"x": spec}})).inputs_model
+
+
+def test_optional_nullability_is_separate_from_presence():
+    required = _single_input({"dtype": "Optional[int]", "required": True})
+    field = required.model_fields["x"]
+    assert field.annotation == int | None
+    assert field.is_required()
+    assert required(x=None).x is None
+    with pytest.raises(ValidationError):
+        required()
+
+    defaulted = _single_input({"dtype": "Optional[int]", "default": 3})
+    assert defaulted.model_fields["x"].annotation == int | None
+    assert defaulted().x == 3
+
+
+def test_nullable_items_inside_a_non_nullable_list():
+    model = _single_input(
+        {
+            "dtype": "List[Optional[List[float]]]",
+            "nullable": False,
+            "default": [],
+            "pass_to_command": False,
+        }
+    )
+    assert model(x=[[1.0], None]).x == [[1.0], None]
+    with pytest.raises(ValidationError):
+        model(x=None)
+
+
+@pytest.mark.parametrize("dtype", ["Optional[int]", "Union[int, None]"])
+def test_nullable_false_conflicts_with_nullable_dtype(dtype):
+    with pytest.raises(ValueError, match="nullable: false"):
+        build_model("Conflict", {"x": (dtype, True, None)}, nullable={"x": False})
+    with pytest.raises(CabLoadError, match="nullable: false"):
+        _single_input({"dtype": dtype, "nullable": False, "required": True})
+
+
+def test_optional_choices_keep_null():
+    model = _single_input({"dtype": "Optional[str]", "required": True, "choices": ["a", "b"]})
+    assert model.model_fields["x"].annotation == Literal["a", "b"] | None
+    assert model(x=None).x is None
+    assert model(x="a").x == "a"
+    with pytest.raises(ValidationError):
+        model(x="c")
+
+
+def test_optional_string_pattern_and_lengths():
+    # string_pattern needs a plain str dtype; constrain_string is unchanged.
+    with pytest.raises(ValueError, match="string_pattern"):
+        _single_input({"dtype": "Optional[str]", "string_pattern": "^a"})
+    model = _single_input({"dtype": "Optional[List[str]]", "max_length": 1})
+    assert model(x=["a"]).x == ["a"]
+    assert model(x=None).x is None
+    with pytest.raises(ValidationError):
+        model(x=["a", "b"])
